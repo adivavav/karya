@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+:root {
+  --canvas-light: #EDECE8;
+  --ink-dark: #111111;
+  --ink-muted: #4A4A46;
+  --accent: #2E4BFF;
+  --navy-deep: #0B1A3A;
+}
+
+@theme inline {
+  --font-serif: var(--font-serif), Georgia, serif;
+  --font-sans: var(--font-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--canvas-light);
+    color: var(--ink-dark);
+    scroll-behavior: auto;
+  }
+
+  /* Accessible interaction affordance (R-39) */
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* High-contrast keyboard focus ring (R-32) */
+  :focus-visible {
+    outline: 2px solid #2E4BFF;
+    outline-offset: 3px;
+  }
+}
+
+/* Subtle film grain texture matching editorial card aesthetic */
+.grain-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+}
+
+/* 3D stage and card utilities */
+.stage-perspective {
+  perspective: 1800px;
+  perspective-origin: 50% 50%;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.card-emboss {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65), 0 -1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.card-3d-shell {
+  aspect-ratio: 1.586 / 1;
+  border-radius: 14px;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-3d-shell {
+    will-change: auto;
+  }
+}
+
+/* Print styling for clean PDF invoice export in /workspace */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+}
