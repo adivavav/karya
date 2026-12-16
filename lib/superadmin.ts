@@ -11,10 +11,17 @@ interface SuperAdminTokenPayload {
 }
 
 function getSuperAdminConfig() {
-  const email = process.env.SUPERADMIN_EMAIL?.trim().toLowerCase() || "";
+  const rawEmail =
+    process.env.SUPERADMIN_EMAIL?.trim() ||
+    process.env.SUPERADMIN_EMAILS?.trim() ||
+    "";
+  const emails = rawEmail
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
   const plainPassword = process.env.SUPERADMIN_PASSWORD?.trim() || "";
   const passwordHash = process.env.SUPERADMIN_PASSWORD_HASH?.trim() || "";
-  if (!email || (!plainPassword && !passwordHash)) {
+  if (emails.length === 0 || (!plainPassword && !passwordHash)) {
     return null;
   }
 
@@ -24,10 +31,10 @@ function getSuperAdminConfig() {
     process.env.SUPERADMIN_SESSION_SECRET?.trim() ||
     crypto
       .createHmac("sha256", "karya-superadmin-session-key-v1")
-      .update(`${email}:${plainPassword || passwordHash}`)
+      .update(`${emails.join(",")}:${plainPassword || passwordHash}`)
       .digest("hex");
 
-  return { email, plainPassword, passwordHash, sessionSecret };
+  return { emails, plainPassword, passwordHash, sessionSecret };
 }
 
 function timingSafeEqualsSha256(a: string, b: string): boolean {
@@ -50,7 +57,13 @@ export function verifySuperAdminCredentials(
   }
 
   const normalizedEmail = emailInput.trim().toLowerCase();
-  const emailMatch = timingSafeEqualsSha256(normalizedEmail, cfg.email);
+  let matchedEmail = "";
+  for (const allowed of cfg.emails) {
+    if (timingSafeEqualsSha256(normalizedEmail, allowed)) {
+      matchedEmail = allowed;
+    }
+  }
+  const emailMatch = matchedEmail.length > 0;
 
   let passwordMatch = false;
   if (cfg.plainPassword) {
@@ -74,7 +87,7 @@ export function verifySuperAdminCredentials(
     return { valid: false, configured: true };
   }
 
-  return { valid: true, configured: true, email: cfg.email };
+  return { valid: true, configured: true, email: matchedEmail };
 }
 
 function signPayload(payloadB64: string, secret: string): string {
@@ -149,7 +162,7 @@ export async function getSuperAdminSession(): Promise<{ email: string } | null> 
 
     if (!parsed.email || typeof parsed.exp !== "number") return null;
     if (parsed.exp < Date.now()) return null;
-    if (parsed.email.toLowerCase() !== cfg.email) return null;
+    if (!cfg.emails.includes(parsed.email.toLowerCase())) return null;
 
     return { email: parsed.email };
   } catch {
