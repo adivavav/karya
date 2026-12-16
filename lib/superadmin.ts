@@ -1,40 +1,160 @@
-import { getSessionUser, type PublicUser } from "@/lib/serverAuth";
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
 
-const DEFAULT_SUPERADMIN_EMAILS = [
-  "syhtdiva2113@gmail.com",
-  "syahtridiva@students.amikom.ac.id",
-];
+export const SUPERADMIN_COOKIE = "karya_sa_sid";
+const SUPERADMIN_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours short-lived session
 
-export function getSuperAdminEmails(): string[] {
-  const raw = process.env.SUPERADMIN_EMAILS?.trim();
-  if (!raw) return DEFAULT_SUPERADMIN_EMAILS;
-  const parsed = raw
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return parsed.length > 0 ? parsed : DEFAULT_SUPERADMIN_EMAILS;
+interface SuperAdminTokenPayload {
+  email: string;
+  exp: number;
+  nonce: string;
 }
 
-export function isSuperAdminEmail(email: string): boolean {
-  const clean = email.trim().toLowerCase();
-  if (!clean) return false;
-  return getSuperAdminEmails().includes(clean);
+function getSuperAdminConfig() {
+  const email = process.env.SUPERADMIN_EMAIL?.trim().toLowerCase() || "";
+  const passwordHash = process.env.SUPERADMIN_PASSWORD_HASH?.trim() || "";
+  const sessionSecret = process.env.SUPERADMIN_SESSION_SECRET?.trim() || "";
+  if (!email || !passwordHash || !sessionSecret) {
+    return null;
+  }
+  return { email, passwordHash, sessionSecret };
+}
+
+export function isSuperAdminConfigured(): boolean {
+  return getSuperAdminConfig() !== null;
+}
+
+export function verifySuperAdminCredentials(
+  emailInput: string,
+  passwordInput: string
+): { valid: boolean; configured: boolean; email?: string } {
+  const cfg = getSuperAdminConfig();
+  if (!cfg) {
+    return { valid: false, configured: false };
+  }
+
+  const normalizedEmail = emailInput.trim().toLowerCase();
+  const emailBufA = Buffer.from(normalizedEmail, "utf8");
+  const emailBufB = Buffer.from(cfg.email, "utf8");
+  const emailMatch =
+    emailBufA.length === emailBufB.length &&
+    crypto.timingSafeEqual(emailBufA, emailBufB);
+
+  // Supports scrypt hash format "salt:derivedHex" (recommended)
+  const [salt, keyHex] = cfg.passwordHash.split(":");
+  if (!salt || !keyHex) {
+    return { valid: false, configured: true };
+  }
+
+  let passwordMatch = false;
+  try {
+    const derived = crypto.scryptSync(passwordInput, salt, 64);
+    const keyBuf = Buffer.from(keyHex, "hex");
+    passwordMatch =
+      derived.length === keyBuf.length &&
+      crypto.timingSafeEqual(derived, keyBuf);
+  } catch {
+    passwordMatch = false;
+  }
+
+  if (!emailMatch || !passwordMatch) {
+    return { valid: false, configured: true };
+  }
+
+  return { valid: true, configured: true, email: cfg.email };
+}
+
+function signPayload(payloadB64: string, secret: string): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(payloadB64)
+    .digest("base64url");
+}
+
+export async function createSuperAdminSession(email: string): Promise<void> {
+  const cfg = getSuperAdminConfig();
+  if (!cfg) {
+    throw new Error("Superadmin belum dikonfigurasi.");
+  }
+
+  const payload: SuperAdminTokenPayload = {
+    email: email.toLowerCase(),
+    exp: Date.now() + SUPERADMIN_TTL_MS,
+    nonce: crypto.randomBytes(16).toString("hex"),
+  };
+
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url"
+  );
+  const sig = signPayload(payloadB64, cfg.sessionSecret);
+  const token = `${payloadB64}.${sig}`;
+
+  const cookieStore = await cookies();
+  cookieStore.set(SUPERADMIN_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.COOKIE_SECURE === "true" || process.env.VERCEL === "1",
+    path: "/",
+    expires: new Date(payload.exp),
+  });
+}
+
+export async function destroySuperAdminSession(): Promise<void> {
+  const cookieStore = await cookies();
+  cookieStore.delete(SUPERADMIN_COOKIE);
+}
+
+export async function getSuperAdminSession(): Promise<{ email: string } | null> {
+  const cfg = getSuperAdminConfig();
+  if (!cfg) return null;
+
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(SUPERADMIN_COOKIE)?.value;
+  if (!raw) return null;
+
+  const dotIdx = raw.indexOf(".");
+  if (dotIdx <= 0) return null;
+
+  const payloadB64 = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  if (!payloadB64 || !sig) return null;
+
+  const expectedSig = signPayload(payloadB64, cfg.sessionSecret);
+  const sigBufA = Buffer.from(sig, "utf8");
+  const sigBufB = Buffer.from(expectedSig, "utf8");
+  if (
+    sigBufA.length !== sigBufB.length ||
+    !crypto.timingSafeEqual(sigBufA, sigBufB)
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, "base64url").toString("utf8")
+    ) as SuperAdminTokenPayload;
+
+    if (!parsed.email || typeof parsed.exp !== "number") return null;
+    if (parsed.exp < Date.now()) return null;
+    if (parsed.email.toLowerCase() !== cfg.email) return null;
+
+    return { email: parsed.email };
+  } catch {
+    return null;
+  }
 }
 
 export async function requireSuperAdmin(): Promise<
-  | { ok: true; user: PublicUser }
-  | { ok: false; status: 401 | 403; error: string }
+  | { ok: true; admin: { email: string } }
+  | { ok: false; status: 401; error: string }
 > {
-  const user = await getSessionUser();
-  if (!user) {
-    return { ok: false, status: 401, error: "Autentikasi diperlukan." };
-  }
-  if (!isSuperAdminEmail(user.email)) {
+  const session = await getSuperAdminSession();
+  if (!session) {
     return {
       ok: false,
-      status: 403,
-      error: "Akses ditolak. Halaman ini khusus Superadmin.",
+      status: 401,
+      error: "Autentikasi Superadmin diperlukan.",
     };
   }
-  return { ok: true, user };
+  return { ok: true, admin: session };
 }

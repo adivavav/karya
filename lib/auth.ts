@@ -18,7 +18,6 @@ export interface UserAccount {
   businessAddress: string;
   taxRate: number;
   createdAt: string;
-  isSuperAdmin?: boolean;
 }
 
 export const PLAN_LIMITS = {

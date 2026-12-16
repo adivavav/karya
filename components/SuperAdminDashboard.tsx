@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/BrandLogo";
 import { usePreferences } from "@/components/PreferencesProvider";
 
@@ -13,7 +12,6 @@ interface WorkerStat {
   niche: string;
   plan: "free" | "premium";
   createdAt: string;
-  isSuperAdmin: boolean;
   activeSessions: number;
   projectCount: number;
   invoiceCount: number;
@@ -34,7 +32,7 @@ interface AdminSubscriptionRow {
 }
 
 interface SuperAdminPayload {
-  admin: { name: string; email: string };
+  admin: { email: string };
   summary: {
     totalUsers: number;
     activeWorkersCount: number;
@@ -77,19 +75,29 @@ function formatDateShort(iso: string): string {
 }
 
 export function SuperAdminDashboard() {
-  const router = useRouter();
   const { theme, toggleTheme, lang, setLang } = usePreferences();
   const isDark = theme === "dark";
   const isEn = lang === "en";
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [configured, setConfigured] = useState(true);
+
+  // Dedicated Superadmin Login Form
+  const [saEmail, setSaEmail] = useState("");
+  const [saPassword, setSaPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
+
+  // Dashboard Data
+  const [loadingData, setLoadingData] = useState(false);
+  const [dataError, setDataError] = useState("");
   const [data, setData] = useState<SuperAdminPayload | null>(null);
   const [search, setSearch] = useState("");
   const [planFilter, setPlanFilter] = useState<"all" | "premium" | "free" | "online">("all");
   const [toast, setToast] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   // Strict confirmation modals for destructive actions
   const [revokeTarget, setRevokeTarget] = useState<WorkerStat | null>(null);
@@ -103,43 +111,102 @@ export function SuperAdminDashboard() {
     }, 3000);
   }, []);
 
-  const [reloadTick, setReloadTick] = useState(0);
-
+  // 1. Check dedicated Superadmin session (isolated from worker auth)
   useEffect(() => {
     let active = true;
-    const load = async () => {
-      setLoading(true);
-      setError("");
-      setForbidden(false);
+    const checkSession = async () => {
+      setCheckingAuth(true);
+      try {
+        const res = await fetch("/api/superadmin/auth", { cache: "no-store" });
+        const json = await res.json();
+        if (!active) return;
+        setConfigured(Boolean(json.configured));
+        setAuthenticated(Boolean(json.authenticated));
+      } catch {
+        if (!active) return;
+        setAuthenticated(false);
+      } finally {
+        if (active) setCheckingAuth(false);
+      }
+    };
+    void checkSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 2. Load monitoring payload only when authenticated as Superadmin
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    const loadData = async () => {
+      setLoadingData(true);
+      setDataError("");
       try {
         const res = await fetch("/api/superadmin", { cache: "no-store" });
         if (!active) return;
         if (res.status === 401) {
-          router.replace("/auth?mode=login&reason=auth_required");
-          return;
-        }
-        if (res.status === 403) {
-          setForbidden(true);
+          setAuthenticated(false);
+          setData(null);
           return;
         }
         const json = await res.json();
         if (!active) return;
         if (!res.ok) {
-          throw new Error(json.error || "Gagal memuat panel superadmin.");
+          throw new Error(json.error || "Gagal memuat data superadmin.");
         }
         setData(json);
       } catch (err) {
         if (!active) return;
-        setError(err instanceof Error ? err.message : "Gagal terhubung ke server.");
+        setDataError(
+          err instanceof Error ? err.message : "Gagal terhubung ke server."
+        );
       } finally {
-        if (active) setLoading(false);
+        if (active) setLoadingData(false);
       }
     };
-    void load();
+    void loadData();
     return () => {
       active = false;
     };
-  }, [router, reloadTick]);
+  }, [authenticated, reloadTick]);
+
+  const handleSuperAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loginBusy) return;
+    setLoginError("");
+    if (!saEmail.trim() || !saPassword) {
+      setLoginError("Email dan kata sandi Superadmin wajib diisi.");
+      return;
+    }
+    setLoginBusy(true);
+    try {
+      const res = await fetch("/api/superadmin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: saEmail.trim(), password: saPassword }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setLoginError(json.error || "Email atau kata sandi Superadmin tidak valid.");
+        return;
+      }
+      setSaPassword("");
+      setAuthenticated(true);
+      setReloadTick((n) => n + 1);
+    } catch {
+      setLoginError("Gagal terhubung ke server. Coba lagi.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleSuperAdminLogout = async () => {
+    await fetch("/api/superadmin/auth", { method: "DELETE" });
+    setAuthenticated(false);
+    setData(null);
+    setSaPassword("");
+  };
 
   const handleSetPlan = async (worker: WorkerStat, nextPlan: "free" | "premium") => {
     setBusyId(worker.id);
@@ -231,6 +298,120 @@ export function SuperAdminDashboard() {
   const inputCls = isDark
     ? "border-white/20 bg-[#0B1222] text-white placeholder:text-[#8DA0C6]"
     : "border-[#111111]/20 bg-[#F7F6F3] text-[#111111] placeholder:text-[#666660]";
+
+  // Dedicated Superadmin Login Gate
+  if (checkingAuth) {
+    return (
+      <div className={`flex min-h-dvh items-center justify-center ${surface}`}>
+        <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#2E4BFF]">
+          MEMERIKSA SESI SUPERADMIN...
+        </p>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className={`min-h-dvh transition-colors duration-200 ${surface}`}>
+        <header className="mx-auto flex max-w-5xl items-center justify-between px-4 py-5 sm:px-6">
+          <Link href="/" className="inline-flex min-h-[44px] items-center">
+            <BrandLogo inverted={isDark} />
+          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`min-h-[36px] rounded-full border px-3 font-mono text-[11px] uppercase ${
+                isDark
+                  ? "border-white/20 bg-white/10"
+                  : "border-[#111111]/15 bg-white"
+              }`}
+            >
+              {isDark ? (isEn ? "Light" : "Terang") : isEn ? "Dark" : "Gelap"}
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto flex max-w-md flex-col justify-center px-4 pt-10 pb-20 sm:px-6">
+          <div className={`rounded-3xl border p-6 shadow-sm sm:p-8 ${card}`}>
+            <span className="inline-block rounded-md bg-[#2E4BFF] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-white">
+              RESTRICTED · SUPERADMIN
+            </span>
+            <h1 className="mt-3 font-serif text-3xl leading-tight">
+              {isEn ? "Superadmin Sign In" : "Masuk Panel Superadmin"}
+            </h1>
+            <p className={`mt-2 text-xs leading-relaxed ${muted}`}>
+              {isEn
+                ? "Isolated authentication. Only the owner with Superadmin email and password can access this console."
+                : "Autentikasi terpisah sepenuhnya dari akun pengguna biasa. Hanya pemilik dengan email dan kata sandi Superadmin yang dapat masuk."}
+            </p>
+
+            {!configured && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-[#D97706]/40 bg-[#D97706]/10 p-3 text-xs text-[#D97706]"
+              >
+                Kredensial Superadmin belum diset di Environment Variables server
+                (<code className="font-mono">SUPERADMIN_EMAIL</code>,{" "}
+                <code className="font-mono">SUPERADMIN_PASSWORD_HASH</code>,{" "}
+                <code className="font-mono">SUPERADMIN_SESSION_SECRET</code>).
+              </div>
+            )}
+
+            <form onSubmit={handleSuperAdminLogin} className="mt-6 space-y-4">
+              <div>
+                <label htmlFor="sa-email" className="block text-xs font-medium">
+                  Email Superadmin
+                </label>
+                <input
+                  id="sa-email"
+                  type="email"
+                  autoComplete="username"
+                  value={saEmail}
+                  onChange={(e) => setSaEmail(e.target.value)}
+                  placeholder="superadmin@domain.com"
+                  className={`mt-1.5 min-h-[46px] w-full rounded-xl border px-3.5 text-sm ${inputCls}`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sa-pass" className="block text-xs font-medium">
+                  Kata Sandi Superadmin
+                </label>
+                <input
+                  id="sa-pass"
+                  type="password"
+                  autoComplete="current-password"
+                  value={saPassword}
+                  onChange={(e) => setSaPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className={`mt-1.5 min-h-[46px] w-full rounded-xl border px-3.5 text-sm ${inputCls}`}
+                />
+              </div>
+
+              {loginError && (
+                <p role="alert" className="text-xs font-medium text-[#DC2626]">
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginBusy || !configured}
+                className="min-h-[48px] w-full rounded-xl bg-[#2E4BFF] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#213AD6] disabled:opacity-50"
+              >
+                {loginBusy
+                  ? "Memverifikasi..."
+                  : isEn
+                  ? "Sign In as Superadmin"
+                  : "Masuk sebagai Superadmin"}
+              </button>
+            </form>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   const filteredWorkers = (data?.workers || []).filter((w) => {
     const q = search.trim().toLowerCase();
@@ -372,7 +553,7 @@ export function SuperAdminDashboard() {
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/workspace" className="inline-flex min-h-[40px] items-center">
+            <Link href="/" className="inline-flex min-h-[40px] items-center">
               <BrandLogo inverted={isDark} />
             </Link>
             <span className="rounded-md bg-[#2E4BFF] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-white">
@@ -425,54 +606,29 @@ export function SuperAdminDashboard() {
             >
               {isEn ? "Refresh" : "Muat Ulang"}
             </button>
-            <Link
-              href="/workspace"
-              className={`inline-flex min-h-[36px] items-center rounded-xl px-3.5 text-xs font-medium ${
-                isDark
-                  ? "bg-white text-[#111111] hover:bg-[#EDECE8]"
-                  : "bg-[#111111] text-white hover:bg-[#262626]"
-              }`}
+            <button
+              type="button"
+              onClick={handleSuperAdminLogout}
+              className="min-h-[36px] rounded-xl bg-[#DC2626] px-3.5 text-xs font-semibold text-white hover:bg-[#B91C1C]"
             >
-              {isEn ? "Back to Workspace" : "Kembali ke Workspace"}
-            </Link>
+              {isEn ? "Sign Out" : "Keluar Superadmin"}
+            </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
-        {loading ? (
+        {loadingData ? (
           <div className={`rounded-2xl border p-10 text-center ${card}`}>
             <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#2E4BFF]">
-              {isEn
-                ? "VERIFYING SUPERADMIN ACCESS..."
-                : "MEMVERIFIKASI AKSES SUPERADMIN..."}
+              MEMUAT DATA PEMANTAUAN...
             </p>
           </div>
-        ) : forbidden ? (
+        ) : dataError || !data ? (
           <div className={`rounded-2xl border p-10 text-center ${card}`}>
-            <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#DC2626]">
-              HTTP 403 · AKSES DITOLAK
+            <p className="text-sm text-[#DC2626]">
+              {dataError || "Data tidak tersedia."}
             </p>
-            <h1 className="mt-2 font-serif text-3xl">
-              {isEn
-                ? "Superadmin Authorization Required"
-                : "Halaman Khusus Superadmin"}
-            </h1>
-            <p className={`mt-2 text-sm ${muted}`}>
-              {isEn
-                ? "Your account does not have Superadmin privileges."
-                : "Akun Anda tidak memiliki izin Superadmin untuk membuka halaman pemantauan ini."}
-            </p>
-            <Link
-              href="/workspace"
-              className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[#2E4BFF] px-5 text-sm font-medium text-white"
-            >
-              {isEn ? "Return to My Workspace" : "Kembali ke Workspace Saya"}
-            </Link>
-          </div>
-        ) : error || !data ? (
-          <div className={`rounded-2xl border p-10 text-center ${card}`}>
-            <p className="text-sm text-[#DC2626]">{error || "Data tidak tersedia."}</p>
             <button
               type="button"
               onClick={() => setReloadTick((n) => n + 1)}
@@ -483,20 +639,18 @@ export function SuperAdminDashboard() {
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#2E4BFF]">
-                  {isEn ? "PLATFORM MONITORING" : "PEMANTAUAN PLATFORM KARYA"}
-                </p>
-                <h1 className="mt-1 font-serif text-4xl leading-none">
-                  {isEn ? "Superadmin Control Center" : "Panel Pemantauan Workers"}
-                </h1>
-                <p className={`mt-2 text-sm ${muted}`}>
-                  {isEn
-                    ? `Signed in as ${data.admin.email}. Passwords and private bank details are never exposed.`
-                    : `Masuk sebagai ${data.admin.email}. Kata sandi dan rekening pribadi pengguna tidak pernah ditampilkan demi keamanan.`}
-                </p>
-              </div>
+            <div>
+              <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#2E4BFF]">
+                {isEn ? "PLATFORM MONITORING" : "PEMANTAUAN PLATFORM KARYA"}
+              </p>
+              <h1 className="mt-1 font-serif text-4xl leading-none">
+                {isEn ? "Superadmin Control Center" : "Panel Pemantauan Workers"}
+              </h1>
+              <p className={`mt-2 text-sm ${muted}`}>
+                {isEn
+                  ? `Signed in as ${data.admin.email} (isolated 4h session). Passwords and private bank details are never exposed.`
+                  : `Masuk sebagai ${data.admin.email} (sesi terisolasi 4 jam). Kata sandi dan rekening pribadi pengguna tidak pernah ditampilkan.`}
+              </p>
             </div>
 
             {/* Summary KPI Grid */}
@@ -599,11 +753,6 @@ export function SuperAdminDashboard() {
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold">{w.name}</span>
-                          {w.isSuperAdmin && (
-                            <span className="rounded bg-[#2E4BFF] px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
-                              SUPERADMIN
-                            </span>
-                          )}
                           <span
                             className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
                               w.plan === "premium"
@@ -651,29 +800,25 @@ export function SuperAdminDashboard() {
                         >
                           {w.plan === "premium" ? "Set ke Gratis" : "Set ke Premium"}
                         </button>
-                        {!w.isSuperAdmin && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyId === w.id || w.activeSessions === 0}
-                              onClick={() => setRevokeTarget(w)}
-                              className="min-h-[38px] rounded-lg border border-[#D97706]/40 px-3 text-xs font-medium text-[#D97706] hover:bg-[#D97706]/10 disabled:opacity-40"
-                            >
-                              Cabut Sesi
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === w.id}
-                              onClick={() => {
-                                setDeleteTarget(w);
-                                setDeleteConfirmEmail("");
-                              }}
-                              className="min-h-[38px] rounded-lg border border-[#DC2626]/40 px-3 text-xs font-medium text-[#DC2626] hover:bg-[#DC2626] hover:text-white disabled:opacity-50"
-                            >
-                              Hapus Akun
-                            </button>
-                          </>
-                        )}
+                        <button
+                          type="button"
+                          disabled={busyId === w.id || w.activeSessions === 0}
+                          onClick={() => setRevokeTarget(w)}
+                          className="min-h-[38px] rounded-lg border border-[#D97706]/40 px-3 text-xs font-medium text-[#D97706] hover:bg-[#D97706]/10 disabled:opacity-40"
+                        >
+                          Cabut Sesi
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === w.id}
+                          onClick={() => {
+                            setDeleteTarget(w);
+                            setDeleteConfirmEmail("");
+                          }}
+                          className="min-h-[38px] rounded-lg border border-[#DC2626]/40 px-3 text-xs font-medium text-[#DC2626] hover:bg-[#DC2626] hover:text-white disabled:opacity-50"
+                        >
+                          Hapus Akun
+                        </button>
                       </div>
                     </div>
                   ))}

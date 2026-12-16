@@ -1761,18 +1761,6 @@ export function WorkspaceApp() {
                     ? "Klaim Premium Gratis"
                     : "Upgrade ke Premium"}
                 </button>
-                {user.isSuperAdmin && (
-                  <Link
-                    href="/superadmin"
-                    className={`mt-2 inline-flex min-h-[32px] w-full items-center justify-center rounded-lg border px-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors ${
-                      darkMode
-                        ? "border-[#6F9BFF]/40 bg-[#2E4BFF]/15 text-[#DCE6FF] hover:bg-[#2E4BFF]/30"
-                        : "border-[#2E4BFF]/35 bg-[#2E4BFF]/8 text-[#1D3AA8] hover:bg-[#2E4BFF]/15"
-                    }`}
-                  >
-                    Panel Superadmin
-                  </Link>
-                )}
               </div>
             )}
 
@@ -1983,15 +1971,6 @@ export function WorkspaceApp() {
                     {item.label}
                   </button>
                 ))}
-                {user.isSuperAdmin && (
-                  <Link
-                    href="/superadmin"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="col-span-2 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#2E4BFF]/40 bg-[#2E4BFF]/12 px-3 font-mono text-xs font-semibold uppercase tracking-[0.1em] text-[#2E4BFF]"
-                  >
-                    Panel Superadmin
-                  </Link>
-                )}
               </div>
               <button
                 type="button"

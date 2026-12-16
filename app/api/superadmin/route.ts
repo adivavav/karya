@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { dbAll, dbGet, dbRun } from "@/lib/db";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
-import { isSuperAdminEmail, requireSuperAdmin } from "@/lib/superadmin";
+import { requireSuperAdmin } from "@/lib/superadmin";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, private, max-age=0",
@@ -149,7 +149,6 @@ export async function GET(request: NextRequest) {
         niche: u.niche,
         plan: u.plan === "premium" ? "premium" : "free",
         createdAt: u.createdAt,
-        isSuperAdmin: isSuperAdminEmail(u.email),
         activeSessions,
         projectCount,
         invoiceCount: inv.cnt,
@@ -162,8 +161,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         admin: {
-          name: auth.user.name,
-          email: auth.user.email,
+          email: auth.admin.email,
         },
         summary: {
           totalUsers: workers.length,
@@ -239,12 +237,6 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (action === "revoke_sessions") {
-      if (target.id === auth.user.id) {
-        return NextResponse.json(
-          { error: "Tidak dapat mencabut sesi akun Superadmin yang sedang aktif." },
-          { status: 400, headers: NO_STORE_HEADERS }
-        );
-      }
       await dbRun("DELETE FROM sessions WHERE user_id = ?", [userId]);
       return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
     }
@@ -295,9 +287,9 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    if (target.id === auth.user.id || isSuperAdminEmail(target.email)) {
+    if (target.email.toLowerCase() === auth.admin.email.toLowerCase()) {
       return NextResponse.json(
-        { error: "Akun Superadmin tidak dapat dihapus melalui panel ini." },
+        { error: "Akun yang cocok dengan email Superadmin tidak dapat dihapus di sini." },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
