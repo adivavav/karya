@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { PREMIUM_PROMO_ACTIVE } from "@/lib/auth";
 import { dbRun } from "@/lib/db";
 import { getSessionUser, type PlanTier } from "@/lib/serverAuth";
 import { createMidtransCheckout } from "@/lib/midtrans";
@@ -35,6 +36,30 @@ export async function POST(request: NextRequest) {
           amount: 0,
           paymentMethod: "Gratis",
           status: "Aktif",
+          createdAt: now,
+        },
+      });
+    }
+
+    // Launch Promo: activate Premium for Rp 0 (normal price Rp 99.000/bln)
+    if (PREMIUM_PROMO_ACTIVE) {
+      const promoId = `PROMO-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+      await dbRun("UPDATE users SET plan = 'premium' WHERE id = ?", [user.id]);
+      await dbRun(
+        `INSERT INTO subscriptions (id, user_id, plan, amount, payment_method, status, created_at)
+         VALUES (?, ?, 'premium', 0, 'Promo Peluncuran (Rp 0)', 'Aktif (Promo)', ?)`,
+        [promoId, user.id, now]
+      );
+
+      return NextResponse.json({
+        mode: "promo",
+        user: { ...user, plan: "premium" },
+        subscription: {
+          id: promoId,
+          plan: "premium",
+          amount: 0,
+          paymentMethod: "Promo Peluncuran (Rp 0)",
+          status: "Aktif (Promo)",
           createdAt: now,
         },
       });

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { PREMIUM_PROMO_ACTIVE } from "@/lib/auth";
 import { dbGet, dbRun } from "@/lib/db";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { createSession, hashPassword, type PlanTier } from "@/lib/serverAuth";
@@ -24,7 +25,8 @@ export async function POST(request: NextRequest) {
     const password = String(body.password || "");
     const niche = String(body.niche || "tech").trim();
     const requestedPlan: PlanTier = body.plan === "premium" ? "premium" : "free";
-    const initialPlan: PlanTier = "free";
+    const promoActivated = requestedPlan === "premium" && PREMIUM_PROMO_ACTIVE;
+    const initialPlan: PlanTier = promoActivated ? "premium" : "free";
 
     if (name.length < 2) {
       return NextResponse.json(
@@ -69,18 +71,28 @@ export async function POST(request: NextRequest) {
       [id, name, email, passwordHash, niche, initialPlan, now]
     );
 
-    const subId = `SUB-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+    const subId = promoActivated
+      ? `PROMO-${crypto.randomBytes(4).toString("hex").toUpperCase()}`
+      : `SUB-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
     await dbRun(
       `INSERT INTO subscriptions (id, user_id, plan, amount, payment_method, status, created_at)
-       VALUES (?, ?, 'free', 0, 'Gratis', 'Aktif', ?)`,
-      [subId, id, now]
+       VALUES (?, ?, ?, 0, ?, ?, ?)`,
+      [
+        subId,
+        id,
+        initialPlan,
+        promoActivated ? "Promo Peluncuran (Rp 0)" : "Gratis",
+        promoActivated ? "Aktif (Promo)" : "Aktif",
+        now,
+      ]
     );
 
     await createSession(id);
 
     return NextResponse.json(
       {
-        checkoutRequired: requestedPlan === "premium",
+        checkoutRequired: requestedPlan === "premium" && !promoActivated,
+        promoActivated,
         user: {
           id,
           name,

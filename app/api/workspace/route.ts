@@ -123,6 +123,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Deduplication guard against mobile double-tap / duplicate submit within 15 seconds
+    const recentDup = await dbGet<{
+      id: string;
+      title: string;
+      client: string;
+      budget: number;
+      deadline: string;
+      status: string;
+      scopeNote: string;
+      shareToken: string;
+      createdAt: string;
+    }>(
+      `SELECT id, title, client, budget, deadline, status, scope_note AS scopeNote, share_token AS shareToken, created_at AS createdAt
+       FROM projects
+       WHERE user_id = ? AND title = ? AND client = ? AND budget = ? AND deadline = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [user.id, title, client, budget, deadline]
+    );
+
+    if (
+      recentDup &&
+      Date.now() - new Date(recentDup.createdAt).getTime() < 15000
+    ) {
+      return NextResponse.json(
+        { item: recentDup, deduplicated: true },
+        { status: 200 }
+      );
+    }
+
     const id = `prj-${crypto.randomBytes(6).toString("hex")}`;
     const shareToken = crypto.randomBytes(12).toString("hex");
 

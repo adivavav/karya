@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { RssArticle } from "@/app/api/rss/route";
 import { BrandLogo } from "@/components/BrandLogo";
 import { usePreferences } from "@/components/PreferencesProvider";
-import { PLAN_LIMITS, type PlanTier, type UserAccount } from "@/lib/auth";
+import {
+  PLAN_LIMITS,
+  PREMIUM_PROMO_ACTIVE,
+  type PlanTier,
+  type UserAccount,
+} from "@/lib/auth";
 
 type TabId =
   | "overview"
@@ -232,13 +237,15 @@ export function WorkspaceApp() {
   const [clientEmailInput, setClientEmailInput] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
 
-  // New project form
+  // New project form + anti-double-submit guards (prevents mobile double tap duplication)
   const [prjTitle, setPrjTitle] = useState("");
   const [prjClient, setPrjClient] = useState("");
   const [prjBudget, setPrjBudget] = useState("");
   const [prjDeadline, setPrjDeadline] = useState("");
   const [prjScope, setPrjScope] = useState("");
   const [prjError, setPrjError] = useState("");
+  const [savingProject, setSavingProject] = useState(false);
+  const submittingProjectRef = useRef(false);
 
   // Live stopwatch
   const [timerRunning, setTimerRunning] = useState(false);
@@ -246,14 +253,21 @@ export function WorkspaceApp() {
   const [timerProjectId, setTimerProjectId] = useState("");
   const [timerNote, setTimerNote] = useState("");
   const [timerBillable, setTimerBillable] = useState(true);
+  const submittingTimeRef = useRef(false);
 
-  // New invoice form
+  // New invoice form + auto-issue & sorting filters
   const [invProjectId, setInvProjectId] = useState("");
   const [invClient, setInvClient] = useState("");
   const [invProject, setInvProject] = useState("");
   const [invAmount, setInvAmount] = useState("");
   const [invDue, setInvDue] = useState("");
   const [invError, setInvError] = useState("");
+  const [savingInvoice, setSavingInvoice] = useState(false);
+  const [autoIssuingInvoice, setAutoIssuingInvoice] = useState(false);
+  const [autoInvoiceTarget, setAutoInvoiceTarget] = useState("all_unbilled");
+  const [invoiceFilterProject, setInvoiceFilterProject] = useState("all");
+  const [invoiceFilterStatus, setInvoiceFilterStatus] = useState("all");
+  const submittingInvoiceRef = useRef(false);
 
   // New expense form
   const [expCategory, setExpCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
@@ -481,6 +495,14 @@ export function WorkspaceApp() {
         return;
       }
 
+      if (data.mode === "promo") {
+        setUser(data.user);
+        setSubscriptions((prev) => [data.subscription, ...prev]);
+        setUpgradeModalOpen(false);
+        showToast("Promo Peluncuran aktif! Semua fitur Premium kini terbuka gratis.");
+        return;
+      }
+
       // Downgrade to free
       setUser(data.user);
       setSubscriptions((prev) => [data.subscription, ...prev]);
@@ -497,6 +519,7 @@ export function WorkspaceApp() {
 
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingProjectRef.current) return;
     setPrjError("");
     if (projectLimitReached) {
       setUpgradeModalOpen(true);
@@ -506,31 +529,42 @@ export function WorkspaceApp() {
       setPrjError("Nama proyek dan nama klien wajib diisi.");
       return;
     }
-    const res = await fetch("/api/workspace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "project",
-        title: prjTitle,
-        client: prjClient,
-        budget: Number(prjBudget) || 0,
-        deadline: prjDeadline,
-        scopeNote: prjScope,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      if (data.code === "PLAN_LIMIT") setUpgradeModalOpen(true);
-      setPrjError(data.error || "Gagal menyimpan proyek.");
-      return;
+    submittingProjectRef.current = true;
+    setSavingProject(true);
+    try {
+      const res = await fetch("/api/workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "project",
+          title: prjTitle,
+          client: prjClient,
+          budget: Number(prjBudget) || 0,
+          deadline: prjDeadline,
+          scopeNote: prjScope,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (data.code === "PLAN_LIMIT") setUpgradeModalOpen(true);
+        setPrjError(data.error || "Gagal menyimpan proyek.");
+        return;
+      }
+      setProjects((prev) =>
+        prev.some((p) => p.id === data.item.id) ? prev : [data.item, ...prev]
+      );
+      setPrjTitle("");
+      setPrjClient("");
+      setPrjBudget("");
+      setPrjDeadline("");
+      setPrjScope("");
+      showToast("Proyek berhasil disimpan.");
+    } catch {
+      setPrjError("Gagal terhubung ke server. Coba lagi.");
+    } finally {
+      submittingProjectRef.current = false;
+      setSavingProject(false);
     }
-    setProjects((prev) => [data.item, ...prev]);
-    setPrjTitle("");
-    setPrjClient("");
-    setPrjBudget("");
-    setPrjDeadline("");
-    setPrjScope("");
-    showToast("Proyek berhasil disimpan.");
   };
 
   const handleUpdateProjectStatus = async (id: string, status: ProjectStatus) => {
@@ -575,40 +609,124 @@ export function WorkspaceApp() {
   };
 
   const handleSaveTimer = async () => {
-    if (timerSec < 5) return;
-    const res = await fetch("/api/workspace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "time",
-        projectId: timerProjectId || projects[0]?.id || "umum",
-        note: timerNote,
-        durationSec: timerSec,
-        billable: timerBillable,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.item) {
-      setTimeEntries((prev) => [data.item, ...prev]);
-      setTimerRunning(false);
-      setTimerSec(0);
-      setTimerNote("");
-      showToast("Log waktu tersimpan.");
+    if (timerSec < 5 || submittingTimeRef.current) return;
+    submittingTimeRef.current = true;
+    try {
+      const res = await fetch("/api/workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "time",
+          projectId: timerProjectId || projects[0]?.id || "umum",
+          note: timerNote,
+          durationSec: timerSec,
+          billable: timerBillable,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.item) {
+        setTimeEntries((prev) => [data.item, ...prev]);
+        setTimerRunning(false);
+        setTimerSec(0);
+        setTimerNote("");
+        showToast("Log waktu tersimpan.");
+      }
+    } finally {
+      submittingTimeRef.current = false;
     }
   };
 
   const handleSelectInvoiceProject = (projectId: string) => {
     setInvProjectId(projectId);
+    setInvError("");
     const found = projects.find((p) => p.id === projectId);
     if (found) {
       setInvClient(found.client);
       setInvProject(found.title);
       if (found.budget > 0) setInvAmount(String(found.budget));
+      if (found.deadline && /^\d{4}-\d{2}-\d{2}$/.test(found.deadline)) {
+        setInvDue(found.deadline);
+      }
+    }
+  };
+
+  const handleAutoIssueFromProjects = async () => {
+    if (autoIssuingInvoice || submittingInvoiceRef.current) return;
+    setInvError("");
+    if (invoiceLimitReached) {
+      setUpgradeModalOpen(true);
+      return;
+    }
+
+    const billedProjectIds = new Set(
+      invoices.map((i) => i.projectId).filter(Boolean)
+    );
+    const targets =
+      autoInvoiceTarget === "all_unbilled"
+        ? projects.filter((p) => !billedProjectIds.has(p.id) && p.budget > 0)
+        : projects.filter((p) => p.id === autoInvoiceTarget);
+
+    if (targets.length === 0) {
+      setInvError(
+        autoInvoiceTarget === "all_unbilled"
+          ? "Semua proyek bernilai > Rp 0 sudah memiliki invoice, atau belum ada proyek dengan nilai kontrak."
+          : "Pilih proyek yang memiliki nilai kontrak lebih dari Rp 0."
+      );
+      return;
+    }
+
+    if (targets.some((p) => p.budget <= 0)) {
+      setInvError(
+        "Proyek yang dipilih memiliki nilai Rp 0. Isi nominal tagihan di formulir bawah untuk menerbitkan invoice."
+      );
+      return;
+    }
+
+    submittingInvoiceRef.current = true;
+    setAutoIssuingInvoice(true);
+    try {
+      const created: InvoiceItem[] = [];
+      for (const p of targets) {
+        const res = await fetch("/api/workspace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "invoice",
+            projectId: p.id,
+            client: p.client,
+            projectTitle: p.title,
+            amount: p.budget,
+            dueDate: p.deadline || "7 hari kerja",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (data.code === "PLAN_LIMIT") {
+            setUpgradeModalOpen(true);
+            break;
+          }
+          setInvError(data.error || "Sebagian invoice gagal diterbitkan.");
+          break;
+        }
+        if (data.item) created.push(data.item);
+      }
+      if (created.length > 0) {
+        setInvoices((prev) => [...created.reverse(), ...prev]);
+        showToast(
+          created.length === 1
+            ? `Invoice ${created[0].number} otomatis diterbitkan dari proyek.`
+            : `${created.length} invoice otomatis diterbitkan dari proyek Anda.`
+        );
+      }
+    } finally {
+      submittingInvoiceRef.current = false;
+      setAutoIssuingInvoice(false);
     }
   };
 
   const handleAddInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingInvoiceRef.current) return;
     setInvError("");
     if (invoiceLimitReached) {
       setUpgradeModalOpen(true);
@@ -616,34 +734,41 @@ export function WorkspaceApp() {
     }
     const numericAmount = Number(invAmount);
     if (!invClient.trim() || !invProject.trim() || numericAmount <= 0) {
-      setInvError("Isi nama klien, deskripsi proyek, dan nominal lebih dari 0.");
+      setInvError("Isi nama klien, deskripsi tagihan, dan nominal lebih dari 0.");
       return;
     }
-    const res = await fetch("/api/workspace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "invoice",
-        projectId: invProjectId || null,
-        client: invClient,
-        projectTitle: invProject,
-        amount: numericAmount,
-        dueDate: invDue,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      if (data.code === "PLAN_LIMIT") setUpgradeModalOpen(true);
-      setInvError(data.error || "Gagal menerbitkan invoice.");
-      return;
+    submittingInvoiceRef.current = true;
+    setSavingInvoice(true);
+    try {
+      const res = await fetch("/api/workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "invoice",
+          projectId: invProjectId || null,
+          client: invClient,
+          projectTitle: invProject,
+          amount: numericAmount,
+          dueDate: invDue,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (data.code === "PLAN_LIMIT") setUpgradeModalOpen(true);
+        setInvError(data.error || "Gagal menerbitkan invoice.");
+        return;
+      }
+      setInvoices((prev) => [data.item, ...prev]);
+      setInvProjectId("");
+      setInvClient("");
+      setInvProject("");
+      setInvAmount("");
+      setInvDue("");
+      showToast(`Invoice ${data.item.number} diterbitkan.`);
+    } finally {
+      submittingInvoiceRef.current = false;
+      setSavingInvoice(false);
     }
-    setInvoices((prev) => [data.item, ...prev]);
-    setInvProjectId("");
-    setInvClient("");
-    setInvProject("");
-    setInvAmount("");
-    setInvDue("");
-    showToast(`Invoice ${data.item.number} diterbitkan.`);
   };
 
   const handleInvoiceStatus = async (id: string, status: InvoiceStatus) => {
@@ -1085,12 +1210,31 @@ export function WorkspaceApp() {
 
                 <div className="flex flex-col justify-between rounded-2xl border-2 border-[#2E4BFF] bg-[#0B1A3A] p-5 text-white">
                   <div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-serif text-2xl">Premium</span>
-                      <span className="font-mono text-xs text-[#C7D6FF]">
-                        Rp 99.000/bln
-                      </span>
+                      {PREMIUM_PROMO_ACTIVE ? (
+                        <span className="rounded-md bg-[#10B981] px-2 py-0.5 font-mono text-[10px] font-bold text-[#062B20]">
+                          PROMO PELUNCURAN
+                        </span>
+                      ) : (
+                        <span className="font-mono text-xs text-[#C7D6FF]">
+                          Rp 99.000/bln
+                        </span>
+                      )}
                     </div>
+                    {PREMIUM_PROMO_ACTIVE && (
+                      <div className="mt-2 flex flex-wrap items-baseline gap-2">
+                        <span className="font-mono text-2xl font-bold text-white">
+                          Rp 0
+                        </span>
+                        <span className="font-mono text-xs text-[#9BB8FF] line-through">
+                          Rp 99.000/bln
+                        </span>
+                        <span className="text-[11px] text-[#86EFAC]">
+                          (Gratis selama masa promo)
+                        </span>
+                      </div>
+                    )}
                     <ul className="mt-4 space-y-2 text-xs text-[#DCE6FF]">
                       <li>Proyek & invoice tanpa batas</li>
                       <li>Generator Proposal & Scope of Work PDF</li>
@@ -1099,7 +1243,7 @@ export function WorkspaceApp() {
                       <li>Update tren RSS Premium & URL RSS kustom</li>
                     </ul>
 
-                    {currentPlan !== "premium" && (
+                    {currentPlan !== "premium" && !PREMIUM_PROMO_ACTIVE && (
                       <div className="mt-4">
                         <label
                           htmlFor="billing-method"
@@ -1129,7 +1273,11 @@ export function WorkspaceApp() {
                     {currentPlan === "premium"
                       ? "Paket Aktif Saat Ini"
                       : billingBusy
-                      ? "Menghubungkan Midtrans..."
+                      ? PREMIUM_PROMO_ACTIVE
+                        ? "Mengaktifkan Promo..."
+                        : "Menghubungkan Midtrans..."
+                      : PREMIUM_PROMO_ACTIVE
+                      ? "Aktifkan Premium Gratis (Promo Rp 0)"
                       : "Bayar via Midtrans (Rp 99.000)"}
                   </button>
                 </div>
@@ -2087,9 +2235,14 @@ export function WorkspaceApp() {
                     </div>
                     <button
                       type="submit"
-                      className="min-h-[44px] rounded-xl bg-[#2E4BFF] px-6 text-sm font-medium text-white hover:bg-[#213AD6]"
+                      disabled={savingProject}
+                      className="min-h-[44px] rounded-xl bg-[#2E4BFF] px-6 text-sm font-medium text-white hover:bg-[#213AD6] disabled:opacity-60"
                     >
-                      {projectLimitReached ? "Batas Tercapai · Upgrade" : "Simpan Proyek"}
+                      {savingProject
+                        ? "Menyimpan..."
+                        : projectLimitReached
+                        ? "Batas Tercapai · Upgrade"
+                        : "Simpan Proyek"}
                     </button>
                   </div>
                   {prjError && (
@@ -2513,7 +2666,11 @@ export function WorkspaceApp() {
                     <button
                       type="button"
                       onClick={handleExportCombinedCsv}
-                      className="min-h-[40px] rounded-xl bg-[#111111] px-4 text-xs font-medium text-white hover:bg-[#262626]"
+                      className={`min-h-[40px] rounded-xl px-4 text-xs font-medium transition-colors ${
+                        darkMode
+                          ? "bg-white text-[#111111] hover:bg-[#EDECE8]"
+                          : "bg-[#111111] text-white hover:bg-[#262626]"
+                      }`}
                     >
                       Ekspor Laporan Gabungan (Excel/CSV)
                     </button>
@@ -2567,30 +2724,73 @@ export function WorkspaceApp() {
                   </div>
                 </section>
 
-                {/* Create Invoice Form */}
+                {/* Create Invoice Form + Instant Auto-Issue from Projects */}
                 <form
                   onSubmit={handleAddInvoice}
                   className={`rounded-2xl border p-6 ${cardSurface}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="font-serif text-2xl">Buat Invoice Baru</h2>
-                    {projects.length > 0 && (
-                      <select
-                        aria-label="Isi otomatis dari proyek"
-                        value={invProjectId}
-                        onChange={(e) => handleSelectInvoiceProject(e.target.value)}
-                        className={`min-h-[38px] rounded-lg border px-2.5 text-xs ${inputSurface}`}
-                      >
-                        <option value="">Isi otomatis dari proyek...</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title} ({p.client})
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                    <div>
+                      <h2 className="font-serif text-2xl">Buat Invoice Baru</h2>
+                      <p className={`mt-0.5 text-xs ${mutedText}`}>
+                        Terbitkan langsung secara otomatis dari proyek Anda, atau isi formulir manual untuk termin / tagihan khusus.
+                      </p>
+                    </div>
                   </div>
-                  <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+
+                  {projects.length > 0 && (
+                    <div
+                      className={`mt-4 flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+                        darkMode
+                          ? "border-[#6F9BFF]/30 bg-[#2E4BFF]/15"
+                          : "border-[#2E4BFF]/25 bg-[#2E4BFF]/6"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#2E4BFF] dark:text-[#9BB8FF]">
+                          Terbit Otomatis dari Proyek
+                        </p>
+                        <p className={`mt-0.5 text-xs ${mutedText}`}>
+                          Langsung buat invoice dari data klien, nominal kontrak, dan tenggat proyek tanpa ketik ulang.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Pilih proyek untuk terbit invoice otomatis"
+                          value={autoInvoiceTarget}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAutoInvoiceTarget(val);
+                            if (val !== "all_unbilled") {
+                              handleSelectInvoiceProject(val);
+                            }
+                          }}
+                          className={`min-h-[40px] rounded-xl border px-3 text-xs ${inputSurface}`}
+                        >
+                          <option value="all_unbilled">
+                            Semua proyek yang belum punya invoice
+                          </option>
+                          {projects.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.title} ({p.client})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={autoIssuingInvoice}
+                          onClick={handleAutoIssueFromProjects}
+                          className="min-h-[40px] whitespace-nowrap rounded-xl bg-[#2E4BFF] px-4 text-xs font-semibold text-white hover:bg-[#213AD6] disabled:opacity-60"
+                        >
+                          {autoIssuingInvoice
+                            ? "Menerbitkan..."
+                            : "Terbitkan Otomatis"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <label htmlFor="inv-client" className="block text-xs font-medium">
                         Nama Klien
@@ -2654,97 +2854,157 @@ export function WorkspaceApp() {
                     )}
                     <button
                       type="submit"
-                      className="min-h-[44px] rounded-xl bg-[#2E4BFF] px-6 text-sm font-medium text-white"
+                      disabled={savingInvoice}
+                      className="min-h-[44px] rounded-xl bg-[#2E4BFF] px-6 text-sm font-medium text-white hover:bg-[#213AD6] disabled:opacity-60"
                     >
-                      {invoiceLimitReached
+                      {savingInvoice
+                        ? "Menerbitkan..."
+                        : invoiceLimitReached
                         ? "Batas Tercapai · Upgrade"
-                        : "Terbitkan Invoice"}
+                        : "Terbitkan Invoice Manual"}
                     </button>
                   </div>
                 </form>
 
-                {/* Invoice List with Reminder Copy & WhatsApp */}
+                {/* Invoice List with Project/Status Filter, Reminder Copy & WhatsApp */}
                 <section className={`rounded-2xl border p-6 ${cardSurface}`}>
-                  <h2 className="font-serif text-2xl">Daftar Invoice</h2>
-                  {invoices.length === 0 ? (
-                    <p className={`mt-3 text-sm ${mutedText}`}>
-                      Belum ada invoice. Gunakan formulir di atas untuk menerbitkan
-                      tagihan pertama Anda.
-                    </p>
-                  ) : (
-                    <div className="mt-4 space-y-3">
-                      {invoices.map((inv) => (
-                        <div
-                          key={inv.id}
-                          className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-current/12 p-4"
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="font-serif text-2xl">Daftar Invoice</h2>
+                    {invoices.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {projects.length > 0 && (
+                          <select
+                            aria-label="Filter invoice berdasarkan proyek"
+                            value={invoiceFilterProject}
+                            onChange={(e) => setInvoiceFilterProject(e.target.value)}
+                            className={`min-h-[38px] rounded-lg border px-2.5 text-xs ${inputSurface}`}
+                          >
+                            <option value="all">Semua Proyek</option>
+                            {projects.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.title} ({p.client})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <select
+                          aria-label="Filter invoice berdasarkan status"
+                          value={invoiceFilterStatus}
+                          onChange={(e) => setInvoiceFilterStatus(e.target.value)}
+                          className={`min-h-[38px] rounded-lg border px-2.5 text-xs ${inputSurface}`}
                         >
-                          <div>
-                            <p className="font-mono text-xs text-[#2E4BFF]">
-                              {inv.number}
-                            </p>
-                            <p className="text-sm font-semibold">
-                              {inv.client} · {inv.projectTitle}
-                            </p>
-                            <p className={`text-xs ${mutedText}`}>
-                              Jatuh tempo: {inv.dueDate}
-                            </p>
+                          <option value="all">Semua Status</option>
+                          <option value="Draft">Draft</option>
+                          <option value="Terkirim">Terkirim</option>
+                          <option value="Lunas">Lunas</option>
+                          <option value="Jatuh Tempo">Jatuh Tempo</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  {(() => {
+                    const filteredInvoices = invoices.filter((inv) => {
+                      const matchPrj =
+                        invoiceFilterProject === "all" ||
+                        inv.projectId === invoiceFilterProject;
+                      const matchSt =
+                        invoiceFilterStatus === "all" ||
+                        inv.status === invoiceFilterStatus;
+                      return matchPrj && matchSt;
+                    });
+                    if (invoices.length === 0) {
+                      return (
+                        <p className={`mt-3 text-sm ${mutedText}`}>
+                          Belum ada invoice. Klik &quot;Terbitkan Otomatis&quot; dari proyek atau gunakan formulir manual di atas.
+                        </p>
+                      );
+                    }
+                    if (filteredInvoices.length === 0) {
+                      return (
+                        <p className={`mt-3 text-sm ${mutedText}`}>
+                          Tidak ada invoice yang cocok dengan filter proyek/status saat ini.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="mt-4 space-y-3">
+                        {filteredInvoices.map((inv) => (
+                          <div
+                            key={inv.id}
+                            className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-current/12 p-4"
+                          >
+                            <div>
+                              <p className="font-mono text-xs text-[#2E4BFF]">
+                                {inv.number}
+                              </p>
+                              <p className="text-sm font-semibold">
+                                {inv.client} · {inv.projectTitle}
+                              </p>
+                              <p className={`text-xs ${mutedText}`}>
+                                Jatuh tempo: {inv.dueDate}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="mr-1 font-mono text-sm font-semibold">
+                                {formatRupiah(inv.amount)}
+                              </span>
+                              <select
+                                aria-label={`Status invoice ${inv.number}`}
+                                value={inv.status}
+                                onChange={(e) =>
+                                  handleInvoiceStatus(
+                                    inv.id,
+                                    e.target.value as InvoiceStatus
+                                  )
+                                }
+                                className={`min-h-[38px] rounded-lg border px-2 text-xs ${inputSurface}`}
+                              >
+                                <option value="Draft">Draft</option>
+                                <option value="Terkirim">Terkirim</option>
+                                <option value="Lunas">Lunas</option>
+                                <option value="Jatuh Tempo">Jatuh Tempo</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyReminder(inv)}
+                                className="min-h-[38px] rounded-lg border border-current/25 px-3 text-xs font-medium hover:bg-current/5"
+                              >
+                                Salin Pesan Tagih
+                              </button>
+                              <a
+                                href={`https://wa.me/?text=${encodeURIComponent(
+                                  buildReminderText(inv)
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[38px] items-center rounded-lg border border-[#10B981]/40 px-3 text-xs font-medium text-[#059669] hover:bg-[#10B981]/10"
+                              >
+                                WhatsApp
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setEmailingInvoice(inv)}
+                                className="min-h-[38px] rounded-lg border border-[#2E4BFF]/40 px-3 text-xs font-medium text-[#2E4BFF] hover:bg-[#2E4BFF] hover:text-white"
+                              >
+                                Kirim Email
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPrintingInvoice(inv)}
+                                className={`min-h-[38px] rounded-lg px-3 text-xs font-medium transition-colors ${
+                                  darkMode
+                                    ? "bg-white text-[#111111] hover:bg-[#EDECE8]"
+                                    : "bg-[#111111] text-white hover:bg-[#262626]"
+                                }`}
+                              >
+                                Cetak PDF
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="mr-1 font-mono text-sm font-semibold">
-                              {formatRupiah(inv.amount)}
-                            </span>
-                            <select
-                              aria-label={`Status invoice ${inv.number}`}
-                              value={inv.status}
-                              onChange={(e) =>
-                                handleInvoiceStatus(
-                                  inv.id,
-                                  e.target.value as InvoiceStatus
-                                )
-                              }
-                              className={`min-h-[38px] rounded-lg border px-2 text-xs ${inputSurface}`}
-                            >
-                              <option value="Draft">Draft</option>
-                              <option value="Terkirim">Terkirim</option>
-                              <option value="Lunas">Lunas</option>
-                              <option value="Jatuh Tempo">Jatuh Tempo</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyReminder(inv)}
-                              className="min-h-[38px] rounded-lg border border-current/25 px-3 text-xs font-medium hover:bg-current/5"
-                            >
-                              Salin Pesan Tagih
-                            </button>
-                            <a
-                              href={`https://wa.me/?text=${encodeURIComponent(
-                                buildReminderText(inv)
-                              )}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[38px] items-center rounded-lg border border-[#10B981]/40 px-3 text-xs font-medium text-[#059669] hover:bg-[#10B981]/10"
-                            >
-                              WhatsApp
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => setEmailingInvoice(inv)}
-                              className="min-h-[38px] rounded-lg border border-[#2E4BFF]/40 px-3 text-xs font-medium text-[#2E4BFF] hover:bg-[#2E4BFF] hover:text-white"
-                            >
-                              Kirim Email
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPrintingInvoice(inv)}
-                              className="min-h-[38px] rounded-lg bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#262626]"
-                            >
-                              Cetak PDF
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </section>
 
                 {/* Expense Tracker & Net Profit */}
@@ -2875,34 +3135,48 @@ export function WorkspaceApp() {
                         : "Paket Gratis aktif: menggunakan feed RSS standar dan bookmark artikel. Upgrade ke Premium untuk sumber RSS lebih lengkap dan RSS kustom."}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-xl border border-current/20 p-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="group"
+                      aria-label="Bahasa sumber berita RSS"
+                      className={`inline-flex rounded-xl border p-1 ${
+                        darkMode
+                          ? "border-white/20 bg-[#121C33]"
+                          : "border-[#111111]/20 bg-white"
+                      }`}
+                    >
                       <button
                         type="button"
+                        aria-pressed={rssLang === "id"}
                         onClick={() => {
                           setInsightsView("feed");
                           setActiveCustomRss("");
                           setRssLangOverride("id");
                         }}
-                        className={`min-h-[36px] rounded-lg px-3 font-mono text-xs uppercase transition-colors ${
+                        className={`min-h-[36px] whitespace-nowrap rounded-lg px-3.5 font-mono text-xs font-semibold uppercase transition-colors ${
                           rssLang === "id"
-                            ? "bg-[#111111] text-white"
-                            : "hover:bg-current/5"
+                            ? "bg-[#2E4BFF] text-white shadow-xs"
+                            : darkMode
+                            ? "text-[#B6C4E0] hover:bg-white/10 hover:text-white"
+                            : "text-[#4A4A46] hover:bg-[#111111]/6 hover:text-[#111111]"
                         }`}
                       >
                         Indonesia
                       </button>
                       <button
                         type="button"
+                        aria-pressed={rssLang === "en"}
                         onClick={() => {
                           setInsightsView("feed");
                           setActiveCustomRss("");
                           setRssLangOverride("en");
                         }}
-                        className={`min-h-[36px] rounded-lg px-3 font-mono text-xs uppercase transition-colors ${
+                        className={`min-h-[36px] whitespace-nowrap rounded-lg px-3.5 font-mono text-xs font-semibold uppercase transition-colors ${
                           rssLang === "en"
-                            ? "bg-[#111111] text-white"
-                            : "hover:bg-current/5"
+                            ? "bg-[#2E4BFF] text-white shadow-xs"
+                            : darkMode
+                            ? "text-[#B6C4E0] hover:bg-white/10 hover:text-white"
+                            : "text-[#4A4A46] hover:bg-[#111111]/6 hover:text-[#111111]"
                         }`}
                       >
                         Global (EN)
@@ -2912,9 +3186,11 @@ export function WorkspaceApp() {
                       <button
                         type="button"
                         onClick={() => setUpgradeModalOpen(true)}
-                        className="min-h-[44px] rounded-xl bg-[#2E4BFF] px-4 text-xs font-medium text-white"
+                        className="min-h-[44px] whitespace-nowrap rounded-xl bg-[#2E4BFF] px-4 text-xs font-semibold text-white hover:bg-[#213AD6]"
                       >
-                        Aktifkan RSS Premium
+                        {PREMIUM_PROMO_ACTIVE
+                          ? "Klaim RSS Premium (Gratis)"
+                          : "Aktifkan RSS Premium"}
                       </button>
                     )}
                     <button
@@ -2922,7 +3198,7 @@ export function WorkspaceApp() {
                       onClick={() =>
                         loadRss(niche, currentPlan, rssLang, activeCustomRss, true)
                       }
-                      className="min-h-[44px] rounded-xl border border-current/25 px-4 text-sm font-medium hover:bg-current/5"
+                      className="min-h-[44px] whitespace-nowrap rounded-xl border border-current/25 px-4 text-xs font-medium hover:bg-current/5 sm:text-sm"
                     >
                       Muat Ulang Feed
                     </button>

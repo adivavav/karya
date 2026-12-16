@@ -1,5 +1,12 @@
 export type PlanTier = "free" | "premium";
 
+/**
+ * Promo Peluncuran: Paket Premium dibuka gratis (Rp 0) untuk masa promo terbatas.
+ * Harga normal tetap Rp 99.000/bulan. Ubah ke false saat promo berakhir agar
+ * checkout otomatis kembali menagih via Midtrans Snap Rp 99.000/bulan.
+ */
+export const PREMIUM_PROMO_ACTIVE = true;
+
 export interface UserAccount {
   id: string;
   name: string;

@@ -14,6 +14,7 @@ import {
   CORE_CARDS,
   type CardCategory,
 } from "@/lib/cards";
+import { PREMIUM_PROMO_ACTIVE } from "@/lib/auth";
 import {
   getConcaveArcLayout,
   getDiagonalStripLayout,
@@ -1040,20 +1041,42 @@ export function LandingStage() {
               {/* Paket Premium */}
               <div className="flex flex-col justify-between rounded-3xl border-2 border-[#6B8AFF] bg-[#162C63] p-7">
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-serif text-3xl text-white">
                       {t.premiumTitle}
                     </h3>
-                    <span className="rounded-md bg-white px-2.5 py-1 font-mono text-xs font-semibold text-[#111111]">
-                      PRO FREELANCER
+                    <span className="rounded-md bg-[#10B981] px-2.5 py-1 font-mono text-xs font-semibold text-[#062B20]">
+                      {PREMIUM_PROMO_ACTIVE
+                        ? lang === "en"
+                          ? "LAUNCH PROMO · FREE"
+                          : "PROMO PELUNCURAN"
+                        : "PRO FREELANCER"}
                     </span>
                   </div>
-                  <p className="mt-3 font-mono text-3xl font-semibold text-white">
-                    Rp 99.000{" "}
-                    <span className="text-xs font-normal text-[#C7D6FF]">
-                      {t.perMonth}
-                    </span>
-                  </p>
+                  {PREMIUM_PROMO_ACTIVE ? (
+                    <div className="mt-3">
+                      <div className="flex flex-wrap items-baseline gap-2.5">
+                        <span className="font-mono text-3xl font-semibold text-white">
+                          Rp 0
+                        </span>
+                        <span className="font-mono text-sm text-[#9BB8FF] line-through">
+                          Rp 99.000{t.perMonth}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[11px] text-[#86EFAC]">
+                        {lang === "en"
+                          ? "Limited-time launch promo (normal price Rp 99,000/mo)"
+                          : "Gratis selama masa promo peluncuran (harga normal Rp 99.000/bln)"}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="mt-3 font-mono text-3xl font-semibold text-white">
+                      Rp 99.000{" "}
+                      <span className="text-xs font-normal text-[#C7D6FF]">
+                        {t.perMonth}
+                      </span>
+                    </p>
+                  )}
                   <p className="mt-3 text-sm text-[#DCE6FF]">{t.premiumSub}</p>
                   <ul className="mt-6 space-y-3 text-sm text-white">
                     {t.premiumBullets.map((b) => (
@@ -1066,7 +1089,11 @@ export function LandingStage() {
                   href="/auth?mode=register&plan=premium"
                   className="mt-8 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-semibold text-[#111111] transition-colors hover:bg-[#EDECE8]"
                 >
-                  {t.premiumCta}
+                  {PREMIUM_PROMO_ACTIVE
+                    ? lang === "en"
+                      ? "Claim Free Premium (Promo)"
+                      : "Klaim Premium Gratis (Promo)"
+                    : t.premiumCta}
                 </Link>
               </div>
             </div>

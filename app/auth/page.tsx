@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BrandLogo } from "@/components/BrandLogo";
 import { usePreferences } from "@/components/PreferencesProvider";
-import type { PlanTier } from "@/lib/auth";
+import { PREMIUM_PROMO_ACTIVE, type PlanTier } from "@/lib/auth";
 
 const NICHES = [
   { id: "tech", label: "Tech & Dev" },
@@ -304,7 +304,13 @@ function AuthFormContent() {
               </p>
               <p>
                 <strong className="font-semibold">
-                  {isEn ? "Premium (Rp 99,000/mo):" : "Premium (Rp 99.000/bln):"}
+                  {PREMIUM_PROMO_ACTIVE
+                    ? isEn
+                      ? "Premium (Promo Rp 0 — normal Rp 99,000/mo):"
+                      : "Premium (Promo Rp 0 · normal Rp 99.000/bln):"
+                    : isEn
+                    ? "Premium (Rp 99,000/mo):"
+                    : "Premium (Rp 99.000/bln):"}
                 </strong>{" "}
                 {isEn
                   ? "Unlimited projects & invoices, Proposal/SOW PDF, Client Progress Portal, Effective Hourly Rate, and Premium + Custom RSS."
@@ -483,15 +489,23 @@ function AuthFormContent() {
                 <div>
                   <label
                     htmlFor="auth-niche"
-                    className="block text-xs font-medium text-[#111111]"
+                    className={`block text-xs font-medium ${
+                      isDark ? "text-[#DCE6FF]" : "text-[#111111]"
+                    }`}
                   >
-                    Bidang Freelancer (untuk feed RSS)
+                    {isEn
+                      ? "Freelancer Focus (for RSS feed)"
+                      : "Bidang Freelancer (untuk feed RSS)"}
                   </label>
                   <select
                     id="auth-niche"
                     value={niche}
                     onChange={(e) => setNiche(e.target.value)}
-                    className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[#111111]/20 bg-[#F7F6F3] px-3.5 text-sm text-[#111111]"
+                    className={`mt-1.5 min-h-[46px] w-full rounded-xl border px-3.5 text-sm ${
+                      isDark
+                        ? "border-white/20 bg-[#0B1222] text-white"
+                        : "border-[#111111]/20 bg-[#F7F6F3] text-[#111111]"
+                    }`}
                   >
                     {NICHES.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -502,8 +516,12 @@ function AuthFormContent() {
                 </div>
 
                 <div>
-                  <span className="block text-xs font-medium text-[#111111]">
-                    Pilih Paket Akun
+                  <span
+                    className={`block text-xs font-medium ${
+                      isDark ? "text-[#DCE6FF]" : "text-[#111111]"
+                    }`}
+                  >
+                    {isEn ? "Choose Account Plan" : "Pilih Paket Akun"}
                   </span>
                   <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <button
@@ -511,20 +529,34 @@ function AuthFormContent() {
                       onClick={() => setPlan("free")}
                       className={`rounded-xl border p-3.5 text-left transition-colors ${
                         plan === "free"
-                          ? "border-[#111111] bg-[#111111] text-white"
+                          ? isDark
+                            ? "border-white bg-white text-[#111111]"
+                            : "border-[#111111] bg-[#111111] text-white"
+                          : isDark
+                          ? "border-white/20 bg-[#0B1222] text-[#F4F6FB]"
                           : "border-[#111111]/20 bg-[#F7F6F3] text-[#111111]"
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold">Gratis</span>
+                        <span className="text-sm font-semibold">
+                          {isEn ? "Free" : "Gratis"}
+                        </span>
                         <span className="font-mono text-xs">Rp 0/bln</span>
                       </div>
                       <p
                         className={`mt-1 text-xs ${
-                          plan === "free" ? "text-white/80" : "text-[#4A4A46]"
+                          plan === "free"
+                            ? isDark
+                              ? "text-[#4A4A46]"
+                              : "text-white/80"
+                            : isDark
+                            ? "text-[#B6C4E0]"
+                            : "text-[#4A4A46]"
                         }`}
                       >
-                        3 proyek, 3 invoice, pengeluaran, RSS standar
+                        {isEn
+                          ? "3 projects, 3 invoices, expenses, standard RSS"
+                          : "3 proyek, 3 invoice, pengeluaran, RSS standar"}
                       </p>
                     </button>
 
@@ -534,19 +566,36 @@ function AuthFormContent() {
                       className={`rounded-xl border p-3.5 text-left transition-colors ${
                         plan === "premium"
                           ? "border-[#2E4BFF] bg-[#2E4BFF] text-white"
+                          : isDark
+                          ? "border-white/20 bg-[#0B1222] text-[#F4F6FB]"
                           : "border-[#111111]/20 bg-[#F7F6F3] text-[#111111]"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold">Premium</span>
-                        <span className="font-mono text-xs">Rp 99rb/bln</span>
+                        {PREMIUM_PROMO_ACTIVE ? (
+                          <span className="flex items-center gap-1.5 font-mono text-xs">
+                            <span className="line-through opacity-70">99rb</span>
+                            <span className="rounded bg-[#10B981] px-1.5 py-0.5 text-[10px] font-bold text-[#062B20]">
+                              PROMO Rp 0
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-mono text-xs">Rp 99rb/bln</span>
+                        )}
                       </div>
                       <p
                         className={`mt-1 text-xs ${
-                          plan === "premium" ? "text-white/90" : "text-[#4A4A46]"
+                          plan === "premium"
+                            ? "text-white/90"
+                            : isDark
+                            ? "text-[#B6C4E0]"
+                            : "text-[#4A4A46]"
                         }`}
                       >
-                        Tanpa batas, Proposal PDF, Portal Klien, RSS Premium
+                        {isEn
+                          ? "Unlimited, Proposal PDF, Client Portal, Premium RSS"
+                          : "Tanpa batas, Proposal PDF, Portal Klien, RSS Premium"}
                       </p>
                     </button>
                   </div>
@@ -606,7 +655,11 @@ function AuthFormContent() {
                   : "Simpan Kata Sandi Baru"
                 : mode === "register"
                 ? plan === "premium"
-                  ? isEn
+                  ? PREMIUM_PROMO_ACTIVE
+                    ? isEn
+                      ? "Register & Claim Free Premium (Promo)"
+                      : "Daftar & Klaim Premium Gratis (Promo)"
+                    : isEn
                     ? "Register & Continue to Payment (Rp 99,000)"
                     : "Daftar & Lanjut ke Pembayaran (Rp 99.000)"
                   : isEn
