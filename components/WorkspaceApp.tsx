@@ -237,6 +237,15 @@ export function WorkspaceApp() {
   const [clientEmailInput, setClientEmailInput] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
 
+  // Strict confirmation dialog state for every delete action
+  const [confirmDelete, setConfirmDelete] = useState<{
+    type: "project" | "milestone" | "invoice" | "expense" | "bookmark";
+    id: string;
+    title: string;
+    warning: string;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
+
   // New project form + anti-double-submit guards (prevents mobile double tap duplication)
   const [prjTitle, setPrjTitle] = useState("");
   const [prjClient, setPrjClient] = useState("");
@@ -394,6 +403,7 @@ export function WorkspaceApp() {
         setPrintingProposal(null);
         setEmailingInvoice(null);
         setUpgradeModalOpen(false);
+        setConfirmDelete(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -578,12 +588,77 @@ export function WorkspaceApp() {
     });
   };
 
-  const handleDeleteProject = async (id: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-    await fetch(`/api/workspace?type=project&id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
+  const requestDeleteProject = (project: ProjectItem) => {
+    setConfirmDelete({
+      type: "project",
+      id: project.id,
+      title: `Hapus proyek "${project.title}"?`,
+      warning:
+        "Proyek beserta seluruh milestone di dalamnya akan dihapus permanen dan tautan Portal Klien proyek ini tidak lagi dapat diakses.",
     });
-    showToast("Proyek dihapus.");
+  };
+
+  const requestDeleteMilestone = (milestone: MilestoneItem) => {
+    setConfirmDelete({
+      type: "milestone",
+      id: milestone.id,
+      title: `Hapus milestone "${milestone.title}"?`,
+      warning: "Milestone ini akan dihapus permanen dari daftar deliverable proyek.",
+    });
+  };
+
+  const requestDeleteInvoice = (invoice: InvoiceItem) => {
+    setConfirmDelete({
+      type: "invoice",
+      id: invoice.id,
+      title: `Hapus invoice ${invoice.number}?`,
+      warning: `Tagihan untuk ${invoice.client} (${formatRupiah(invoice.amount)}) akan dihapus permanen dari catatan keuangan Anda.`,
+    });
+  };
+
+  const requestDeleteExpense = (expense: ExpenseItem) => {
+    setConfirmDelete({
+      type: "expense",
+      id: expense.id,
+      title: `Hapus pengeluaran "${expense.description}"?`,
+      warning: `Catatan pengeluaran sebesar ${formatRupiah(expense.amount)} akan dihapus permanen.`,
+    });
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!confirmDelete || deletingItem) return;
+    setDeletingItem(true);
+    const { type, id } = confirmDelete;
+    try {
+      const res = await fetch(
+        `/api/workspace?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        showToast("Gagal menghapus data. Silakan coba lagi.");
+        return;
+      }
+      if (type === "project") {
+        setProjects((prev) => prev.filter((p) => p.id !== id));
+        setMilestones((prev) => prev.filter((m) => m.projectId !== id));
+        showToast("Proyek berhasil dihapus.");
+      } else if (type === "milestone") {
+        setMilestones((prev) => prev.filter((m) => m.id !== id));
+        showToast("Milestone berhasil dihapus.");
+      } else if (type === "invoice") {
+        setInvoices((prev) => prev.filter((inv) => inv.id !== id));
+        showToast("Invoice berhasil dihapus.");
+      } else if (type === "expense") {
+        setExpenses((prev) => prev.filter((e) => e.id !== id));
+        showToast("Pengeluaran berhasil dihapus.");
+      } else if (type === "bookmark") {
+        setBookmarks((prev) => prev.filter((b) => b.id !== id));
+        showToast("Artikel dihapus dari simpanan.");
+      }
+      setConfirmDelete(null);
+    } finally {
+      setDeletingItem(false);
+    }
   };
 
   const handleCopyPortalLink = async (project: ProjectItem) => {
@@ -824,11 +899,8 @@ export function WorkspaceApp() {
     });
   };
 
-  const handleDeleteMilestone = async (id: string) => {
-    setMilestones((prev) => prev.filter((m) => m.id !== id));
-    await fetch(`/api/workspace?type=milestone&id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+  const handleDeleteMilestone = (m: MilestoneItem) => {
+    requestDeleteMilestone(m);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -1002,22 +1074,16 @@ export function WorkspaceApp() {
     showToast("Pengeluaran dicatat.");
   };
 
-  const handleDeleteExpense = async (id: string) => {
-    setExpenses((prev) => prev.filter((e) => e.id !== id));
-    await fetch(`/api/workspace?type=expense&id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-  };
-
   const handleToggleBookmark = async (article: RssArticle) => {
     const existing = bookmarks.find((b) => b.articleUrl === article.link);
     if (existing) {
-      setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
-      await fetch(
-        `/api/workspace?type=bookmark&id=${encodeURIComponent(existing.id)}`,
-        { method: "DELETE" }
-      );
-      showToast("Artikel dihapus dari simpanan.");
+      setConfirmDelete({
+        type: "bookmark",
+        id: existing.id,
+        title: `Hapus bookmark "${existing.title}"?`,
+        warning:
+          "Artikel beserta catatan pribadi yang Anda simpan pada bookmark ini akan dihapus permanen.",
+      });
       return;
     }
 
@@ -1137,6 +1203,51 @@ export function WorkspaceApp() {
           className="no-print fixed right-5 bottom-5 z-50 rounded-xl bg-[#111111] px-4 py-3 text-xs font-medium text-white shadow-lg"
         >
           {toastMessage}
+        </div>
+      )}
+
+      {/* Strict Delete Validation Modal */}
+      {confirmDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-title"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${cardSurface}`}
+          >
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#DC2626]">
+              KONFIRMASI PENGHAPUSAN
+            </p>
+            <h2
+              id="confirm-delete-title"
+              className="mt-1 font-serif text-2xl leading-snug"
+            >
+              {confirmDelete.title}
+            </h2>
+            <p className={`mt-2 text-sm leading-relaxed ${mutedText}`}>
+              {confirmDelete.warning}
+            </p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingItem}
+                onClick={() => setConfirmDelete(null)}
+                className="min-h-[42px] rounded-xl border border-current/25 px-4 text-xs font-medium hover:bg-current/5 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingItem}
+                onClick={executeConfirmedDelete}
+                className="min-h-[42px] rounded-xl bg-[#DC2626] px-4 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-60"
+              >
+                {deletingItem ? "Menghapus..." : "Ya, Hapus Permanen"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1646,8 +1757,22 @@ export function WorkspaceApp() {
                 >
                   {currentPlan === "premium"
                     ? "Kelola Langganan"
+                    : PREMIUM_PROMO_ACTIVE
+                    ? "Klaim Premium Gratis"
                     : "Upgrade ke Premium"}
                 </button>
+                {user.isSuperAdmin && (
+                  <Link
+                    href="/superadmin"
+                    className={`mt-2 inline-flex min-h-[32px] w-full items-center justify-center rounded-lg border px-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors ${
+                      darkMode
+                        ? "border-[#6F9BFF]/40 bg-[#2E4BFF]/15 text-[#DCE6FF] hover:bg-[#2E4BFF]/30"
+                        : "border-[#2E4BFF]/35 bg-[#2E4BFF]/8 text-[#1D3AA8] hover:bg-[#2E4BFF]/15"
+                    }`}
+                  >
+                    Panel Superadmin
+                  </Link>
+                )}
               </div>
             )}
 
@@ -1858,6 +1983,15 @@ export function WorkspaceApp() {
                     {item.label}
                   </button>
                 ))}
+                {user.isSuperAdmin && (
+                  <Link
+                    href="/superadmin"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="col-span-2 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#2E4BFF]/40 bg-[#2E4BFF]/12 px-3 font-mono text-xs font-semibold uppercase tracking-[0.1em] text-[#2E4BFF]"
+                  >
+                    Panel Superadmin
+                  </Link>
+                )}
               </div>
               <button
                 type="button"
@@ -2344,7 +2478,7 @@ export function WorkspaceApp() {
                                           type="button"
                                           aria-label={`Hapus milestone ${m.title}`}
                                           onClick={() =>
-                                            handleDeleteMilestone(m.id)
+                                            handleDeleteMilestone(m)
                                           }
                                           className="px-1.5 text-[11px] text-[#DC2626] hover:underline"
                                         >
@@ -2439,7 +2573,7 @@ export function WorkspaceApp() {
                           </label>
                           <button
                             type="button"
-                            onClick={() => handleDeleteProject(p.id)}
+                            onClick={() => requestDeleteProject(p)}
                             className="min-h-[36px] rounded-lg px-3 text-xs font-medium text-[#DC2626] hover:bg-[#DC2626]/10"
                           >
                             Hapus
@@ -2999,6 +3133,13 @@ export function WorkspaceApp() {
                               >
                                 Cetak PDF
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteInvoice(inv)}
+                                className="min-h-[38px] rounded-lg px-2.5 text-xs font-medium text-[#DC2626] hover:bg-[#DC2626]/10"
+                              >
+                                Hapus
+                              </button>
                             </div>
                           </div>
                         ))}
@@ -3107,7 +3248,7 @@ export function WorkspaceApp() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => handleDeleteExpense(exp.id)}
+                              onClick={() => requestDeleteExpense(exp)}
                               className="min-h-[34px] rounded-lg px-2.5 text-xs text-[#DC2626] hover:bg-[#DC2626]/10"
                             >
                               Hapus

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { dbGet, dbRun } from "@/lib/db";
+import { isSuperAdminEmail } from "@/lib/superadmin";
 
 export type PlanTier = "free" | "premium";
 
@@ -15,6 +16,7 @@ export interface PublicUser {
   businessAddress: string;
   taxRate: number;
   createdAt: string;
+  isSuperAdmin: boolean;
 }
 
 export const SESSION_COOKIE = "karya_sid";
@@ -111,5 +113,6 @@ export async function getSessionUser(): Promise<PublicUser | null> {
     businessAddress: row.business_address || "",
     taxRate: typeof row.tax_rate === "number" ? row.tax_rate : 10,
     createdAt: row.created_at,
+    isSuperAdmin: isSuperAdminEmail(row.email),
   };
 }
