@@ -12,12 +12,28 @@ interface SuperAdminTokenPayload {
 
 function getSuperAdminConfig() {
   const email = process.env.SUPERADMIN_EMAIL?.trim().toLowerCase() || "";
+  const plainPassword = process.env.SUPERADMIN_PASSWORD?.trim() || "";
   const passwordHash = process.env.SUPERADMIN_PASSWORD_HASH?.trim() || "";
-  const sessionSecret = process.env.SUPERADMIN_SESSION_SECRET?.trim() || "";
-  if (!email || !passwordHash || !sessionSecret) {
+  if (!email || (!plainPassword && !passwordHash)) {
     return null;
   }
-  return { email, passwordHash, sessionSecret };
+
+  // Derive a dedicated HMAC session secret automatically if SUPERADMIN_SESSION_SECRET is omitted.
+  // Rotating SUPERADMIN_PASSWORD automatically invalidates all previous Superadmin sessions.
+  const sessionSecret =
+    process.env.SUPERADMIN_SESSION_SECRET?.trim() ||
+    crypto
+      .createHmac("sha256", "karya-superadmin-session-key-v1")
+      .update(`${email}:${plainPassword || passwordHash}`)
+      .digest("hex");
+
+  return { email, plainPassword, passwordHash, sessionSecret };
+}
+
+function timingSafeEqualsSha256(a: string, b: string): boolean {
+  const hashA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(hashA, hashB);
 }
 
 export function isSuperAdminConfigured(): boolean {
@@ -34,27 +50,24 @@ export function verifySuperAdminCredentials(
   }
 
   const normalizedEmail = emailInput.trim().toLowerCase();
-  const emailBufA = Buffer.from(normalizedEmail, "utf8");
-  const emailBufB = Buffer.from(cfg.email, "utf8");
-  const emailMatch =
-    emailBufA.length === emailBufB.length &&
-    crypto.timingSafeEqual(emailBufA, emailBufB);
-
-  // Supports scrypt hash format "salt:derivedHex" (recommended)
-  const [salt, keyHex] = cfg.passwordHash.split(":");
-  if (!salt || !keyHex) {
-    return { valid: false, configured: true };
-  }
+  const emailMatch = timingSafeEqualsSha256(normalizedEmail, cfg.email);
 
   let passwordMatch = false;
-  try {
-    const derived = crypto.scryptSync(passwordInput, salt, 64);
-    const keyBuf = Buffer.from(keyHex, "hex");
-    passwordMatch =
-      derived.length === keyBuf.length &&
-      crypto.timingSafeEqual(derived, keyBuf);
-  } catch {
-    passwordMatch = false;
+  if (cfg.plainPassword) {
+    passwordMatch = timingSafeEqualsSha256(passwordInput, cfg.plainPassword);
+  } else if (cfg.passwordHash) {
+    const [salt, keyHex] = cfg.passwordHash.split(":");
+    if (salt && keyHex) {
+      try {
+        const derived = crypto.scryptSync(passwordInput, salt, 64);
+        const keyBuf = Buffer.from(keyHex, "hex");
+        passwordMatch =
+          derived.length === keyBuf.length &&
+          crypto.timingSafeEqual(derived, keyBuf);
+      } catch {
+        passwordMatch = false;
+      }
+    }
   }
 
   if (!emailMatch || !passwordMatch) {

@@ -352,9 +352,8 @@ export function SuperAdminDashboard() {
                 className="mt-4 rounded-xl border border-[#D97706]/40 bg-[#D97706]/10 p-3 text-xs text-[#D97706]"
               >
                 Kredensial Superadmin belum diset di Environment Variables server
-                (<code className="font-mono">SUPERADMIN_EMAIL</code>,{" "}
-                <code className="font-mono">SUPERADMIN_PASSWORD_HASH</code>,{" "}
-                <code className="font-mono">SUPERADMIN_SESSION_SECRET</code>).
+                (<code className="font-mono">SUPERADMIN_EMAIL</code> dan{" "}
+                <code className="font-mono">SUPERADMIN_PASSWORD</code>).
               </div>
             )}
 

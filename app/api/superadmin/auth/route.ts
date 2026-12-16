@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Kredensial Superadmin belum dikonfigurasi di environment server (SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD_HASH, SUPERADMIN_SESSION_SECRET).",
+            "Kredensial Superadmin belum dikonfigurasi di environment server (SUPERADMIN_EMAIL dan SUPERADMIN_PASSWORD).",
         },
         { status: 503, headers: NO_STORE_HEADERS }
       );
